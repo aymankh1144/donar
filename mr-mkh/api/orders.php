@@ -59,6 +59,29 @@ if ($method === 'GET' && $action === 'status') {
     exit;
 }
 
+// ── POST: معاينة كود الحسم (لا يستهلك الكود) ──────────────
+if ($method === 'POST' && $action === 'check_code') {
+    $b = json_decode(file_get_contents('php://input'), true) ?: [];
+    if (codeThrottleExceeded($db)) {
+        echo json_encode(['success'=>false,'message'=>'محاولات كثيرة، حاول لاحقاً']); exit;
+    }
+    [, $subtotal] = priceItems($db, is_array($b['items'] ?? null) ? $b['items'] : []);
+    $v = validateDiscountCode($db, (string)($b['code'] ?? ''), $subtotal);
+    if (!$v['ok']) {
+        if (!empty($v['invalid'])) recordCodeFailure($db);
+        echo json_encode(['success'=>false,'message'=>$v['message']]); exit;
+    }
+    echo json_encode([
+        'success'  => true,
+        'code'     => $v['code'],
+        'percent'  => $v['percent'],
+        'subtotal' => $subtotal,
+        'discount' => $v['discount'],
+        'total'    => $subtotal - $v['discount'],
+    ]);
+    exit;
+}
+
 // ── POST: استقبال طلب جديد ────────────────────────────────
 if ($method !== 'POST') {
     echo json_encode(['success'=>false,'message'=>'الطريقة غير مدعومة']);
@@ -81,6 +104,7 @@ $items         = $body['items']               ?? [];
 $orderType       = trim($body['order_type'] ?? 'pickup');
 $tableNumber     = trim($body['table_number'] ?? '');
 $deliveryAddress = trim($body['delivery_address'] ?? '');
+$lat = $lng = null;
 
 if (!in_array($orderType, ['dine_in', 'pickup', 'delivery'], true)) {
     echo json_encode(['success'=>false,'message'=>'نوع الطلب غير صالح']); exit;
@@ -93,6 +117,16 @@ if ($orderType === 'dine_in') {
 } elseif ($orderType === 'delivery') {
     if (!$deliveryAddress || strlen($deliveryAddress) > 300) {
         echo json_encode(['success'=>false,'message'=>'عنوان التوصيل مطلوب']); exit;
+    }
+    // ✅ موقع الزبون على الخريطة إجباري للتوصيل
+    $latRaw = $body['latitude']  ?? null;
+    $lngRaw = $body['longitude'] ?? null;
+    $locErr = ['success'=>false,'field'=>'location','message'=>'يرجى تحديد موقع التوصيل على الخريطة'];
+    if (!is_numeric($latRaw) || !is_numeric($lngRaw)) { echo json_encode($locErr); exit; }
+    $lat = round((float)$latRaw, 6);
+    $lng = round((float)$lngRaw, 6);
+    if ($lat < -90 || $lat > 90 || $lng < -180 || $lng > 180 || ($lat == 0.0 && $lng == 0.0)) {
+        echo json_encode($locErr); exit;
     }
     $tableNumber = '';
 } else {
@@ -113,42 +147,54 @@ if (count($items) > 50) {
     echo json_encode(['success'=>false,'message'=>'عدد العناصر كبير جداً']); exit;
 }
 
-// ✅ إصلاح رئيسي: جلب الأسعار من قاعدة البيانات بدلاً من الاعتماد على بيانات العميل
-$cleanItems = [];
-$serverTotal = 0;
-
-foreach ($items as $item) {
-    if (empty($item['id']) || empty($item['qty'])) continue;
-    $itemId = (int)$item['id'];
-    $qty    = max(1, (int)$item['qty']);
-    if ($qty > 20) $qty = 20; // حد أقصى للكمية
-
-    // جلب السعر الحقيقي من DB
-    $stmt = $db->prepare("SELECT id, name_ar, name_en, price FROM items WHERE id = ? AND is_active = 1");
-    $stmt->execute([$itemId]);
-    $dbItem = $stmt->fetch(PDO::FETCH_ASSOC);
-    if (!$dbItem) continue; // تجاهل العناصر غير الموجودة
-
-    $cleanItems[] = [
-        'id'    => $dbItem['id'],
-        'name'  => $dbItem['name_ar'],
-        'name_en' => $dbItem['name_en'],
-        'price' => (float)$dbItem['price'],
-        'qty'   => $qty,
-    ];
-    $serverTotal += $dbItem['price'] * $qty;
-}
+// ✅ جلب الأسعار من قاعدة البيانات بدلاً من الاعتماد على بيانات العميل
+[$cleanItems, $serverTotal] = priceItems($db, $items);
 
 if (empty($cleanItems)) {
     echo json_encode(['success'=>false,'message'=>'عناصر السلة غير صالحة']); exit;
 }
 
-// ── حفظ الطلب ─────────────────────────────────────────────
+// ── كود الحسم (اختياري) — يُتحقق منه ويُحسب في الخادم فقط ──
+$discountCode = ''; $discountPercent = 0.0; $discountAmount = 0.0; $discountId = null;
+$codeInput = trim((string)($body['discount_code'] ?? ''));
+if ($codeInput !== '') {
+    if (codeThrottleExceeded($db)) {
+        echo json_encode(['success'=>false,'field'=>'discount_code','message'=>'محاولات كثيرة، حاول لاحقاً']); exit;
+    }
+    $v = validateDiscountCode($db, $codeInput, $serverTotal);
+    if (!$v['ok']) {
+        if (!empty($v['invalid'])) recordCodeFailure($db);
+        echo json_encode(['success'=>false,'field'=>'discount_code','message'=>$v['message']]); exit;
+    }
+    $discountId      = $v['id'];
+    $discountCode    = $v['code'];
+    $discountPercent = $v['percent'];
+    $discountAmount  = $v['discount'];
+}
+$subtotal   = $serverTotal;
+$finalTotal = max(0, $subtotal - $discountAmount);
+
+// ── حفظ الطلب (داخل transaction حتى لا يُستهلك الكود دون طلب) ──
 try {
+    $db->beginTransaction();
+
+    if ($discountId !== null) {
+        // الشرط داخل UPDATE نفسه يمنع تجاوز الحد الأقصى عند طلبين متزامنين
+        $u = $db->prepare("UPDATE discount_codes SET used_count = used_count + 1
+                           WHERE id = ? AND is_active = 1 AND (max_uses IS NULL OR used_count < max_uses)");
+        $u->execute([$discountId]);
+        if ($u->rowCount() !== 1) {
+            $db->rollBack();
+            echo json_encode(['success'=>false,'field'=>'discount_code','message'=>'تم استنفاد عدد مرات استخدام هذا الكود']); exit;
+        }
+    }
+
     $orderNum = generateOrderNum($db);
     $stmt = $db->prepare("
-        INSERT INTO orders (order_num, customer_name, customer_phone, items, notes, total, status, order_type, table_number, delivery_address, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        INSERT INTO orders (order_num, customer_name, customer_phone, items, notes, total, subtotal,
+                            discount_code, discount_percent, discount_amount, status, order_type,
+                            table_number, delivery_address, latitude, longitude, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
     ");
     $stmt->execute([
         $orderNum,
@@ -156,13 +202,21 @@ try {
         $customerPhone,
         json_encode($cleanItems, JSON_UNESCAPED_UNICODE),
         $notes,
-        $serverTotal,
+        $finalTotal,
+        $subtotal,
+        $discountCode,
+        $discountPercent,
+        $discountAmount,
         $orderType,
         $tableNumber,
         $deliveryAddress,
+        $lat,
+        $lng,
     ]);
-    $orderId = $db->lastInsertId();
+    $orderId = (int)$db->lastInsertId();
+    $db->commit();
 } catch (Throwable $e) {
+    if ($db->inTransaction()) $db->rollBack();
     echo json_encode(['success'=>false,'message'=>'خطأ في قاعدة البيانات']); exit;
 }
 
@@ -170,43 +224,46 @@ try {
 $botToken = getSetting($db, 'telegram_bot_token');
 $chatId   = getSetting($db, 'telegram_chat_id');
 if ($botToken && $chatId) {
-    sendTelegramOrder($botToken, $chatId, $orderId, $orderNum, $customerName, $customerPhone, $cleanItems, $serverTotal, $notes, $db, $orderType, $tableNumber, $deliveryAddress);
+    $st = $db->prepare("SELECT * FROM orders WHERE id = ?");
+    $st->execute([$orderId]);
+    sendTelegramOrder($botToken, $chatId, $orderId, $st->fetch(PDO::FETCH_ASSOC), $db);
 }
 
 echo json_encode([
     'success'   => true,
     'order_num' => $orderNum,
+    'total'     => $finalTotal,
     'message'   => 'تم استلام طلبك بنجاح',
 ]);
 
+// ── تسعير السلة من قاعدة البيانات ─────────────────────────
+// يعيد [العناصر المنظَّفة، المجموع الفرعي]
+function priceItems(PDO $db, array $items): array {
+    $clean = [];
+    $total = 0;
+    $stmt  = $db->prepare("SELECT id, name_ar, name_en, price FROM items WHERE id = ? AND is_active = 1");
+    foreach (array_slice($items, 0, 50) as $item) {
+        if (!is_array($item) || empty($item['id']) || empty($item['qty'])) continue;
+        $qty = min(20, max(1, (int)$item['qty'])); // حد أقصى للكمية
+        $stmt->execute([(int)$item['id']]);
+        $dbItem = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$dbItem) continue; // تجاهل العناصر غير الموجودة
+        $clean[] = [
+            'id'      => $dbItem['id'],
+            'name'    => $dbItem['name_ar'],
+            'name_en' => $dbItem['name_en'],
+            'price'   => (float)$dbItem['price'],
+            'qty'     => $qty,
+        ];
+        $total += $dbItem['price'] * $qty;
+    }
+    return [$clean, $total];
+}
+
 // ── دالة إرسال تيليغرام ───────────────────────────────────
-function sendTelegramOrder(string $token, string $chatId, int $orderId, string $orderNum,
-    string $name, string $phone, array $items, float $total, string $notes, PDO $db,
-    string $orderType = 'pickup', string $tableNumber = '', string $deliveryAddress = ''): void
+function sendTelegramOrder(string $token, string $chatId, int $orderId, array $order, PDO $db): void
 {
-    $itemsText = implode("\n", array_map(
-        fn($i) => "  • {$i['name']} × {$i['qty']} — " . number_format($i['price'] * $i['qty'], 0) . ' ل.س',
-        $items
-    ));
-    $notesLine = $notes ? "\n📝 *ملاحظات:* " . escTg($notes) : '';
-    $phoneLine = $phone ? "\n📞 *الهاتف:* " . escTg($phone) : '';
-
-    $typeLabels = [
-        'dine_in'  => '🍽️ في المطعم — طاولة رقم ' . escTg($tableNumber),
-        'pickup'   => '🏃 استلام مباشر من المطعم',
-        'delivery' => '🛵 توصيل — ' . escTg($deliveryAddress),
-    ];
-    $typeLine = "\n📍 *نوع الطلب:* " . ($typeLabels[$orderType] ?? $orderType);
-
-    $text = "🟢 *طلب جديد {$orderNum}*\n"
-          . "─────────────────\n"
-          . $itemsText . "\n"
-          . "─────────────────\n"
-          . "👤 *الاسم:* " . escTg($name)
-          . $phoneLine
-          . $typeLine
-          . $notesLine . "\n"
-          . "💰 *الإجمالي:* " . number_format($total, 0) . " ل.س";
+    $text = buildOrderText($order, "🟢 *طلب جديد {$order['order_num']}*");
 
     $keyboard = ['inline_keyboard' => [[
         ['text' => '✅ قبول الطلب',  'callback_data' => "accept_{$orderId}"],
@@ -235,8 +292,4 @@ function sendTelegramOrder(string $token, string $chatId, int $orderId, string $
         $db->prepare("UPDATE orders SET telegram_message_id = ? WHERE id = ?")
            ->execute([$resp['result']['message_id'], $orderId]);
     }
-}
-
-function escTg(string $text): string {
-    return str_replace(['_','*','[',']','`'], ['\\_','\\*','\\[','\\]','\\`'], $text);
 }

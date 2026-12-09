@@ -13,6 +13,7 @@ foreach ($db->query("SELECT key, value FROM settings")->fetchAll() as $row)
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>MR. DONAR</title>
 <link rel="icon" href="assets/images/logo.jpg">
+<link rel="stylesheet" href="assets/vendor/leaflet/leaflet.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;500;600;700;800&family=Cormorant+Garamond:wght@300;400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -576,6 +577,27 @@ body.dark .cat-card:hover .cat-arrow{background:rgba(212,175,55,.28)}
 .order-type-tab.active .ot-label{color:#d4af37}
 .order-type-extra{display:none;margin-bottom:10px}
 .order-type-extra.show{display:block}
+/* خريطة تحديد موقع التوصيل */
+.delivery-map-wrap{display:none;margin-bottom:12px}
+.delivery-map-wrap.show{display:block}
+.loc-btn{width:100%;display:flex;align-items:center;justify-content:center;gap:8px;background:rgba(212,175,55,.12);border:1px solid rgba(212,175,55,.4);color:#d4af37;border-radius:12px;padding:10px;font-family:'Cairo',sans-serif;font-size:14px;font-weight:700;cursor:pointer;margin-bottom:8px}
+.loc-btn:disabled{opacity:.6;cursor:wait}
+#delivery-map{position:relative;z-index:0;height:230px;border-radius:12px;border:1px solid rgba(212,175,55,.3);overflow:hidden;direction:ltr}
+.loc-hint{font-size:12px;color:rgba(212,175,55,.65);font-family:'Cairo',sans-serif;margin-top:6px}
+.loc-hint.ok{color:#4caf50}
+.loc-hint.err{color:#e57373}
+/* كود الحسم */
+.discount-row{display:flex;gap:8px;margin-bottom:6px}
+.discount-row .cart-input{margin-bottom:0;flex:1;direction:ltr;text-transform:uppercase}
+.discount-row .cart-input::placeholder{text-transform:none;direction:rtl}
+.code-apply-btn{background:rgba(212,175,55,.15);border:1px solid rgba(212,175,55,.5);color:#d4af37;border-radius:12px;padding:0 18px;font-family:'Cairo',sans-serif;font-size:14px;font-weight:700;cursor:pointer}
+.code-apply-btn:disabled{opacity:.6;cursor:wait}
+.code-msg{font-size:12px;min-height:18px;margin-bottom:8px;font-family:'Cairo',sans-serif}
+.code-msg.ok{color:#4caf50}
+.code-msg.err{color:#e57373}
+.cart-discount-lines{display:none;padding-top:10px;font-family:'Cairo',sans-serif;font-size:14px;color:rgba(255,255,255,.75)}
+.cdl-row{display:flex;justify-content:space-between;margin-bottom:4px}
+.cdl-disc{color:#4caf50}
 .cart-submit-btn{width:100%;background:#d4af37;color:#000;border:none;border-radius:14px;padding:15px;font-size:17px;font-weight:700;font-family:'Cairo',sans-serif;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;transition:.2s;margin-top:4px}
 .cart-submit-btn:hover:not(:disabled){background:#e8c84a}
 .cart-submit-btn:disabled{opacity:.6;cursor:not-allowed}
@@ -833,8 +855,8 @@ body.dark .cat-card:hover .cat-arrow{background:rgba(212,175,55,.28)}
 <script>
 const S={lang:localStorage.getItem('lang')||'ar',theme:localStorage.getItem('theme')||'light',cfg:{slogan_ar:<?= json_encode($settings['slogan_ar']??'') ?>,slogan_en:<?= json_encode($settings['slogan_en']??'') ?>}};
 const TX={
-  ar:{cats:'الفئات',back:'رجوع',arrow:'←',items_n:n=>`${n} عنصر`,empty_cats:'لا توجد فئات',empty_items:'لا توجد وجبات',syp:'ل.س',offers:'العروض الخاصة',badge:'خصم',ingredients:'المكونات',features:'المميزات',desc:'الوصف',wa:'واتساب',call:'اتصال',fb:'فيسبوك',ig:'انستغرام',more:'التفاصيل ←',add:'أضف',view_cart:'عرض السلة',cart_title:'سلة الطلبات',total:'الإجمالي',order_info:'بيانات الطلب',order_type_title:'طريقة الاستلام',dine_in:'في المطعم',pickup:'استلام مباشر',delivery:'توصيل',table_ph:'رقم الطاولة *',address_ph:'العنوان بالتفصيل *',table_required:'رقم الطاولة مطلوب',address_required:'العنوان مطلوب',name_ph:'الاسم *',phone_ph:'رقم الهاتف *',notes_ph:'ملاحظات إضافية (اختياري)',send_order:'إرسال الطلب',sending:'جارٍ الإرسال...',cart_empty:'السلة فارغة',order_ok:'تم استلام طلبك بنجاح. بانتظار رد المطبخ...',order_err:'حدث خطأ أثناء إرسال الطلب. يرجى المحاولة مجدداً.',conn_err:'تعذّر الاتصال بالخادم.',added:'✓ أُضيف:',search_ph:'ابحث في القائمة...',no_results:'لا توجد نتائج لهذا البحث',status:{pending:{icon:'⏳',text:'بانتظار رد المطبخ...'},accepted:{icon:'✅',text:'تم قبول طلبك. جارٍ التحضير قريباً.'},rejected:{icon:'❌',text:'عذراً، تم رفض طلبك.'},preparing:{icon:'🍳',text:'طلبك قيد التحضير الآن.'},ready:{icon:'🟢',text:'طلبك جاهز للتسليم!'},delivered:{icon:'✔️',text:'تم تسليم طلبك. شكراً لك!'}}},
-  en:{cats:'Categories',back:'Back',arrow:'→',items_n:n=>`${n} items`,empty_cats:'No categories',empty_items:'No items',syp:'SYP',offers:'Special Offers',badge:'SALE',ingredients:'Ingredients',features:'Features',desc:'Description',wa:'WhatsApp',call:'Call',fb:'Facebook',ig:'Instagram',more:'Details →',add:'Add',view_cart:'View Cart',cart_title:'Order Cart',total:'Total',order_info:'Order Details',order_type_title:'Order Method',dine_in:'Dine-in',pickup:'Pickup',delivery:'Delivery',table_ph:'Table number *',address_ph:'Full address *',table_required:'Table number is required',address_required:'Address is required',name_ph:'Name *',phone_ph:'Phone number *',notes_ph:'Additional notes (optional)',send_order:'Send Order',sending:'Sending...',cart_empty:'Cart is empty',order_ok:'Your order has been received. Waiting for kitchen response...',order_err:'An error occurred. Please try again.',conn_err:'Could not connect to server.',added:'✓ Added:',search_ph:'Search menu...',no_results:'No results found',status:{pending:{icon:'⏳',text:'Waiting for kitchen response...'},accepted:{icon:'✅',text:'Your order has been accepted!'},rejected:{icon:'❌',text:'Sorry, your order was rejected.'},preparing:{icon:'🍳',text:'Your order is being prepared.'},ready:{icon:'🟢',text:'Your order is ready for delivery!'},delivered:{icon:'✔️',text:'Your order has been delivered. Thank you!'}}}
+  ar:{cats:'الفئات',back:'رجوع',arrow:'←',items_n:n=>`${n} عنصر`,empty_cats:'لا توجد فئات',empty_items:'لا توجد وجبات',syp:'ل.س',offers:'العروض الخاصة',badge:'خصم',ingredients:'المكونات',features:'المميزات',desc:'الوصف',wa:'واتساب',call:'اتصال',fb:'فيسبوك',ig:'انستغرام',more:'التفاصيل ←',add:'أضف',view_cart:'عرض السلة',cart_title:'سلة الطلبات',total:'الإجمالي',order_info:'بيانات الطلب',order_type_title:'طريقة الاستلام',dine_in:'في المطعم',pickup:'استلام مباشر',delivery:'توصيل',table_ph:'رقم الطاولة *',address_ph:'العنوان بالتفصيل *',table_required:'رقم الطاولة مطلوب',address_required:'العنوان مطلوب',name_ph:'الاسم *',phone_ph:'رقم الهاتف *',notes_ph:'ملاحظات إضافية (اختياري)',send_order:'إرسال الطلب',sending:'جارٍ الإرسال...',cart_empty:'السلة فارغة',order_ok:'تم استلام طلبك بنجاح. بانتظار رد المطبخ...',order_err:'حدث خطأ أثناء إرسال الطلب. يرجى المحاولة مجدداً.',conn_err:'تعذّر الاتصال بالخادم.',added:'✓ أُضيف:',search_ph:'ابحث في القائمة...',loc_btn:'استخدم موقعي الحالي',loc_hint:'اضغط على الخريطة أو اسحب الدبوس لتحديد مكان التوصيل *',loc_set:'✓ تم تحديد الموقع — يمكنك سحب الدبوس لتعديله',loc_required:'يرجى تحديد موقع التوصيل على الخريطة',loc_denied:'لم يُسمح بالوصول لموقعك. حدّد موقعك بالضغط على الخريطة.',loc_unavailable:'تعذّر تحديد موقعك. حدّد موقعك بالضغط على الخريطة.',map_fail:'تعذّر تحميل الخريطة. تحقق من اتصالك بالإنترنت.',code_ph:'كود الحسم (اختياري)',code_apply:'تطبيق',code_ok:p=>`✓ تم تطبيق الكود — خصم ${p}%`,code_confirm:'تم تطبيق الكود. راجع الإجمالي ثم اضغط إرسال الطلب.',subtotal:'المجموع',no_results:'لا توجد نتائج لهذا البحث',status:{pending:{icon:'⏳',text:'بانتظار رد المطبخ...'},accepted:{icon:'✅',text:'تم قبول طلبك. جارٍ التحضير قريباً.'},rejected:{icon:'❌',text:'عذراً، تم رفض طلبك.'},preparing:{icon:'🍳',text:'طلبك قيد التحضير الآن.'},ready:{icon:'🟢',text:'طلبك جاهز للتسليم!'},delivered:{icon:'✔️',text:'تم تسليم طلبك. شكراً لك!'}}},
+  en:{cats:'Categories',back:'Back',arrow:'→',items_n:n=>`${n} items`,empty_cats:'No categories',empty_items:'No items',syp:'SYP',offers:'Special Offers',badge:'SALE',ingredients:'Ingredients',features:'Features',desc:'Description',wa:'WhatsApp',call:'Call',fb:'Facebook',ig:'Instagram',more:'Details →',add:'Add',view_cart:'View Cart',cart_title:'Order Cart',total:'Total',order_info:'Order Details',order_type_title:'Order Method',dine_in:'Dine-in',pickup:'Pickup',delivery:'Delivery',table_ph:'Table number *',address_ph:'Full address *',table_required:'Table number is required',address_required:'Address is required',name_ph:'Name *',phone_ph:'Phone number *',notes_ph:'Additional notes (optional)',send_order:'Send Order',sending:'Sending...',cart_empty:'Cart is empty',order_ok:'Your order has been received. Waiting for kitchen response...',order_err:'An error occurred. Please try again.',conn_err:'Could not connect to server.',added:'✓ Added:',search_ph:'Search menu...',loc_btn:'Use my current location',loc_hint:'Tap the map or drag the pin to set the delivery spot *',loc_set:'✓ Location set — drag the pin to adjust',loc_required:'Please set your delivery location on the map',loc_denied:'Location access was denied. Tap the map to set it manually.',loc_unavailable:'Could not get your location. Tap the map to set it manually.',map_fail:'Could not load the map. Check your connection.',code_ph:'Discount code (optional)',code_apply:'Apply',code_ok:p=>`✓ Code applied — ${p}% off`,code_confirm:'Code applied. Review the total, then press Send Order.',subtotal:'Subtotal',no_results:'No results found',status:{pending:{icon:'⏳',text:'Waiting for kitchen response...'},accepted:{icon:'✅',text:'Your order has been accepted!'},rejected:{icon:'❌',text:'Sorry, your order was rejected.'},preparing:{icon:'🍳',text:'Your order is being prepared.'},ready:{icon:'🟢',text:'Your order is ready for delivery!'},delivered:{icon:'✔️',text:'Your order has been delivered. Thank you!'}}}
 };
 const t=()=>TX[S.lang];
 const FOOD_SVG=`<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" style="width:48px;height:48px"><path d="M18 2v20M15 2v6c0 1.657 1.343 3 3 3s3-1.343 3-3V2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M6 2v5M9 2v5M6 7c0 1.657 1.343 3 3 3V22" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`;
@@ -873,6 +895,10 @@ function applyLang(l,reload=true){
   const otb=document.getElementById('order-table');if(otb)otb.placeholder=t().table_ph;
   const oad=document.getElementById('order-address');if(oad)oad.placeholder=t().address_ph;
   const csb=document.getElementById('submit-btn-text');if(csb)csb.textContent=t().send_order;
+  const lbt=document.getElementById('loc-btn-text');if(lbt)lbt.textContent=t().loc_btn;
+  const ocd=document.getElementById('order-code');if(ocd)ocd.placeholder=t().code_ph;
+  const cab=document.getElementById('code-apply-btn');if(cab)cab.textContent=t().code_apply;
+  if(typeof updateLocHint==='function'){updateLocHint();updateTotals();}
   const adl=document.getElementById('app-dl-label');if(adl)adl.textContent=l==='ar'?'حمّل تطبيق طلباتك بلس':'Download Talabatuk Plus App';
   const tol=document.getElementById('track-order-label');if(tol)tol.textContent=l==='ar'?'تابع طلبك':'Track Your Order';
   if(reload){loadOffers();loadCategories();}
@@ -1257,6 +1283,9 @@ document.addEventListener('DOMContentLoaded', initTrackBtn);
     <!-- قائمة العناصر -->
     <div class="cart-items-list" id="cart-items-list"></div>
 
+    <!-- سطور الحسم (تظهر عند تطبيق كود) -->
+    <div class="cart-discount-lines" id="cart-discount-lines"></div>
+
     <!-- الإجمالي -->
     <div class="cart-total-row">
       <span>الإجمالي</span>
@@ -1282,10 +1311,20 @@ document.addEventListener('DOMContentLoaded', initTrackBtn);
 
       <input type="text" id="order-table" class="cart-input order-type-extra" placeholder="رقم الطاولة *" maxlength="10" inputmode="numeric">
       <textarea id="order-address" class="cart-input cart-textarea order-type-extra" placeholder="العنوان بالتفصيل *" rows="2" maxlength="300"></textarea>
+      <div class="delivery-map-wrap" id="delivery-map-wrap">
+        <button type="button" class="loc-btn" id="loc-btn" onclick="useMyLocation()">📍 <span id="loc-btn-text">استخدم موقعي الحالي</span></button>
+        <div id="delivery-map"></div>
+        <div class="loc-hint" id="loc-hint"></div>
+      </div>
 
       <input type="text" id="order-name" class="cart-input" placeholder="الاسم *" maxlength="80">
       <input type="tel" id="order-phone" class="cart-input" placeholder="رقم الهاتف *" maxlength="20" required>
       <textarea id="order-notes" class="cart-input cart-textarea" placeholder="ملاحظات إضافية (اختياري)" rows="3" maxlength="300"></textarea>
+      <div class="discount-row">
+        <input type="text" id="order-code" class="cart-input" placeholder="كود الحسم (اختياري)" maxlength="30" autocomplete="off" autocapitalize="characters" spellcheck="false" oninput="if(APPLIED_CODE&&this.value.trim().toLowerCase()!==APPLIED_CODE.code.toLowerCase())clearCode()">
+        <button type="button" class="code-apply-btn" id="code-apply-btn" onclick="applyCode()">تطبيق</button>
+      </div>
+      <div class="code-msg" id="code-msg"></div>
       <button class="cart-submit-btn" id="cart-submit-btn" onclick="submitOrder()">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
         <span id="submit-btn-text">إرسال الطلب</span>
@@ -1300,10 +1339,16 @@ document.addEventListener('DOMContentLoaded', initTrackBtn);
   </div>
 </div>
 
+<script src="assets/vendor/leaflet/leaflet.js"></script>
 <script>
 // ── السلة ────────────────────────────────────────────────────
 let CART = []; // [{id, name, price, qty}]
 let ORDER_TYPE = 'pickup'; // dine_in | pickup | delivery
+let DELIVERY_LOC = null;   // {lat, lng} — إجباري للتوصيل
+let APPLIED_CODE = null;   // {code, percent} بعد نجاح التحقق من الخادم
+let MAP = null, MARKER = null;
+const escH = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtMoney = n => Number(n).toLocaleString('ar-SY') + ' ل.س';
 
 // ✅ إصلاح: toast() كانت تُستدعى (مثلاً عند نسيان رقم الهاتف) بدون أن تكون معرّفة
 function toast(msg, type = 'ok') {
@@ -1325,6 +1370,129 @@ function selectOrderType(type) {
   const addrEl  = document.getElementById('order-address');
   tableEl.classList.toggle('show', type === 'dine_in');
   addrEl.classList.toggle('show', type === 'delivery');
+  document.getElementById('delivery-map-wrap').classList.toggle('show', type === 'delivery');
+  if (type === 'delivery') initDeliveryMap();
+}
+
+// ── خريطة تحديد موقع التوصيل ─────────────────────────────────
+function initDeliveryMap() {
+  if (typeof L === 'undefined') {
+    const h = document.getElementById('loc-hint');
+    h.textContent = t().map_fail; h.className = 'loc-hint err';
+    return;
+  }
+  if (!MAP) {
+    MAP = L.map('delivery-map').setView([34.8, 38.99], 6); // سوريا
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19, attribution: '&copy; OpenStreetMap'
+    }).addTo(MAP);
+    MAP.on('click', e => setLoc(e.latlng.lat, e.latlng.lng, false));
+  }
+  updateLocHint();
+  setTimeout(() => MAP.invalidateSize(), 60); // الحاوية كانت مخفية عند الإنشاء
+}
+
+function setLoc(lat, lng, zoomIn) {
+  DELIVERY_LOC = { lat: +lat.toFixed(6), lng: +lng.toFixed(6) };
+  if (!MARKER) {
+    MARKER = L.marker([lat, lng], { draggable: true }).addTo(MAP);
+    MARKER.on('dragend', () => {
+      const p = MARKER.getLatLng();
+      DELIVERY_LOC = { lat: +p.lat.toFixed(6), lng: +p.lng.toFixed(6) };
+      updateLocHint();
+    });
+  } else {
+    MARKER.setLatLng([lat, lng]);
+  }
+  if (zoomIn) MAP.setView([lat, lng], 17);
+  updateLocHint();
+}
+
+function updateLocHint() {
+  const h = document.getElementById('loc-hint');
+  if (!h || (typeof L === 'undefined')) return;
+  h.textContent = DELIVERY_LOC ? t().loc_set : t().loc_hint;
+  h.className = 'loc-hint' + (DELIVERY_LOC ? ' ok' : '');
+}
+
+function useMyLocation() {
+  if (!navigator.geolocation) { toast(t().loc_unavailable, 'err'); return; }
+  initDeliveryMap();
+  if (!MAP) return;
+  const btn = document.getElementById('loc-btn');
+  btn.disabled = true;
+  navigator.geolocation.getCurrentPosition(
+    pos => { btn.disabled = false; setLoc(pos.coords.latitude, pos.coords.longitude, true); },
+    err => { btn.disabled = false; toast(err.code === 1 ? t().loc_denied : t().loc_unavailable, 'err'); },
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+  );
+}
+
+// ── كود الحسم ────────────────────────────────────────────────
+function setCodeMsg(text, kind) {
+  const m = document.getElementById('code-msg');
+  m.textContent = text || ''; m.className = 'code-msg' + (kind ? ' ' + kind : '');
+}
+
+function clearCode() {
+  APPLIED_CODE = null;
+  setCodeMsg('');
+  updateTotals();
+}
+
+// يتحقق الخادم من الكود ويحسب الحسم؛ الواجهة تعرض فقط
+async function applyCode(silent = false) {
+  const input = document.getElementById('order-code');
+  const code  = input.value.trim();
+  if (!code) { clearCode(); return false; }
+  if (!CART.length) return false;
+  const btn = document.getElementById('code-apply-btn');
+  btn.disabled = true;
+  let ok = false;
+  try {
+    const res = await fetch('api/orders.php?action=check_code', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, items: CART.map(i => ({ id: i.id, qty: i.qty })) })
+    });
+    const d = await res.json();
+    if (d.success) {
+      APPLIED_CODE = { code: d.code, percent: d.percent };
+      input.value = d.code;
+      setCodeMsg(t().code_ok(d.percent), 'ok');
+      ok = true;
+    } else {
+      APPLIED_CODE = null;
+      setCodeMsg(d.message || t().order_err, 'err');
+    }
+  } catch (e) {
+    APPLIED_CODE = null;
+    setCodeMsg(t().conn_err, 'err');
+  }
+  btn.disabled = false;
+  updateTotals();
+  return ok;
+}
+
+let _recheckTimer = null;
+function scheduleCodeRecheck() { // عند تغيّر السلة: الحد الأدنى قد لا يتحقق بعد الآن
+  clearTimeout(_recheckTimer);
+  _recheckTimer = setTimeout(() => applyCode(true), 400);
+}
+
+// المبالغ المعروضة (معاينة فقط — الخادم يحسب المبلغ النهائي)
+function updateTotals() {
+  const sub  = cartTotal();
+  const disc = APPLIED_CODE ? Math.round(sub * APPLIED_CODE.percent / 100) : 0;
+  const box  = document.getElementById('cart-discount-lines');
+  if (APPLIED_CODE && CART.length) {
+    box.style.display = 'block';
+    box.innerHTML = `<div class="cdl-row"><span>${t().subtotal}</span><span>${fmtMoney(sub)}</span></div>`
+      + `<div class="cdl-row cdl-disc"><span>🏷️ ${escH(APPLIED_CODE.code)} (-${APPLIED_CODE.percent}%)</span><span>-${fmtMoney(disc)}</span></div>`;
+  } else {
+    box.style.display = 'none'; box.innerHTML = '';
+  }
+  document.getElementById('cart-total-display').textContent = fmtMoney(Math.max(0, sub - disc));
 }
 
 function addToCart(id, name, price) {
@@ -1378,7 +1546,7 @@ function renderCartItems() {
   const list = document.getElementById('cart-items-list');
   if (!CART.length) {
     list.innerHTML = `<div class="cart-empty">${t().cart_empty}</div>`;
-    document.getElementById('cart-total-display').textContent = '0 ل.س';
+    updateTotals();
     return;
   }
   list.innerHTML = CART.map(item => `
@@ -1392,7 +1560,8 @@ function renderCartItems() {
         <button class="cart-item-remove" onclick="removeFromCart(${item.id})">🗑</button>
       </div>
     </div>`).join('');
-  document.getElementById('cart-total-display').textContent = cartTotal().toLocaleString('ar-SY') + ' ل.س';
+  updateTotals();
+  if (APPLIED_CODE) scheduleCodeRecheck();
 }
 
 function openCartModal() {
@@ -1416,6 +1585,7 @@ function openCartModal() {
   }
   document.getElementById('cart-overlay').classList.add('open');
   document.body.style.overflow = 'hidden';
+  if (MAP && ORDER_TYPE === 'delivery') setTimeout(() => MAP.invalidateSize(), 100);
 }
 
 function closeCartModal() {
@@ -1451,6 +1621,19 @@ async function submitOrder() {
     document.getElementById('order-address').focus();
     return;
   }
+  if (ORDER_TYPE === 'delivery' && !DELIVERY_LOC) {
+    toast(t().loc_required, 'err');
+    document.getElementById('delivery-map-wrap').scrollIntoView({ block: 'center', behavior: 'smooth' });
+    return;
+  }
+
+  // كود مكتوب لكن لم يُطبَّق بعد: نتحقق منه أولاً ونعرض الإجمالي الجديد قبل الإرسال
+  const typedCode = document.getElementById('order-code').value.trim();
+  if (typedCode && (!APPLIED_CODE || APPLIED_CODE.code.toLowerCase() !== typedCode.toLowerCase())) {
+    const applied = await applyCode();
+    if (applied) toast(t().code_confirm);
+    return;
+  }
 
   const btn = document.getElementById('cart-submit-btn');
   btn.disabled = true;
@@ -1468,10 +1651,22 @@ async function submitOrder() {
         total:             0,
         order_type:        ORDER_TYPE,
         table_number:      ORDER_TYPE === 'dine_in'  ? tableNumber     : '',
-        delivery_address:  ORDER_TYPE === 'delivery' ? deliveryAddress : ''
+        delivery_address:  ORDER_TYPE === 'delivery' ? deliveryAddress : '',
+        latitude:          ORDER_TYPE === 'delivery' ? DELIVERY_LOC.lat : null,
+        longitude:         ORDER_TYPE === 'delivery' ? DELIVERY_LOC.lng : null,
+        discount_code:     APPLIED_CODE ? APPLIED_CODE.code : ''
       })
     });
     const data = await res.json();
+
+    // خطأ في حقل محدد (الكود/الموقع): نبقي النموذج مفتوحاً ليصحّحه الزبون
+    if (!data.success && data.field) {
+      toast(data.message || t().order_err, 'err');
+      if (data.field === 'discount_code') { setCodeMsg(data.message, 'err'); APPLIED_CODE = null; updateTotals(); }
+      btn.disabled = false;
+      const sb = document.getElementById('submit-btn-text'); if (sb) sb.textContent = t().send_order;
+      return;
+    }
 
     document.getElementById('cart-form').style.display = 'none';
     document.getElementById('order-status').style.display = 'flex';
@@ -1488,6 +1683,11 @@ async function submitOrder() {
       updateCartBar();
       document.getElementById('order-table').value = '';
       document.getElementById('order-address').value = '';
+      document.getElementById('order-code').value = '';
+      clearCode();
+      DELIVERY_LOC = null;
+      if (MARKER && MAP) { MAP.removeLayer(MARKER); MARKER = null; }
+      updateLocHint();
       showTrackBtn(data.order_num); // ✅ إظهار زر التتبع
       startPolling(data.order_num);
     } else {
