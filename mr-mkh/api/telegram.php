@@ -75,34 +75,8 @@ $statusLabels = [
     'delivered' => '✔️ تم التسليم',
 ];
 
-$items     = json_decode($order['items'], true);
-$itemsText = implode("\n", array_map(
-    fn($i) => "  • {$i['name']} × {$i['qty']} — " . number_format($i['price'] * $i['qty'], 0) . ' ل.س',
-    $items
-));
-
-$notesLine = $order['notes'] ? "\n📝 *ملاحظات:* " . escTg($order['notes']) : '';
-$phoneLine = $order['customer_phone'] ? "\n📞 *الهاتف:* " . escTg($order['customer_phone']) : '';
-
-// ✅ إضافة سطر نوع الطلب (كان مفقوداً هنا وهو سبب اختفاء العنوان)
-$typeLabels = [
-    'dine_in'  => '🍽️ في المطعم — طاولة رقم ' . escTg($order['table_number']),
-    'pickup'   => '🏃 استلام مباشر من المطعم',
-    'delivery' => '🛵 توصيل — ' . escTg($order['delivery_address']),
-];
-$typeLine = "\n📍 *نوع الطلب:* " . ($typeLabels[$order['order_type']] ?? $order['order_type']);
-
-$newText = "🟢 *طلب {$order['order_num']}*\n"
-         . "─────────────────\n"
-         . $itemsText . "\n"
-         . "─────────────────\n"
-         . "👤 *الاسم:* " . escTg($order['customer_name'])
-         . $phoneLine
-         . $typeLine
-         . $notesLine . "\n"
-         . "💰 *الإجمالي:* " . number_format($order['total'], 0) . " ل.س\n"
-         . "─────────────────\n"
-         . "الحالة: " . ($statusLabels[$newStatus] ?? $newStatus);
+// ✅ نفس دالة بناء الرسالة المستخدمة عند إرسال الطلب (عنوان، موقع، حسم...)
+$newText = buildOrderText($order, "🟢 *طلب {$order['order_num']}*", $statusLabels[$newStatus] ?? $newStatus);
 editMessage($botToken, $chatId, $msgId, $newText, $keyboard);
 
 
@@ -166,8 +140,4 @@ function answerCallback(string $token, string $cbId, string $text): void {
     ]);
     curl_exec($ch);
     curl_close($ch);
-}
-
-function escTg(string $text): string {
-    return str_replace(['_', '*', '[', ']', '`'], ['\\_', '\\*', '\\[', '\\]', '\\`'], $text);
 }

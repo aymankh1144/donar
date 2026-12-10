@@ -96,9 +96,32 @@ function initDB($db) {
             order_type  TEXT NOT NULL DEFAULT 'pickup',
             table_number TEXT NOT NULL DEFAULT '',
             delivery_address TEXT NOT NULL DEFAULT '',
+            latitude    REAL DEFAULT NULL,
+            longitude   REAL DEFAULT NULL,
+            subtotal    REAL NOT NULL DEFAULT 0,
+            discount_code    TEXT NOT NULL DEFAULT '',
+            discount_percent REAL NOT NULL DEFAULT 0,
+            discount_amount  REAL NOT NULL DEFAULT 0,
             telegram_message_id INTEGER DEFAULT NULL,
             created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
             updated_at  DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS discount_codes (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            code        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            percent     REAL NOT NULL,
+            expires_at  TEXT DEFAULT NULL,
+            max_uses    INTEGER DEFAULT NULL,
+            used_count  INTEGER NOT NULL DEFAULT 0,
+            min_order   REAL NOT NULL DEFAULT 0,
+            is_active   INTEGER NOT NULL DEFAULT 1,
+            created_at  DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS code_attempts (
+            ip TEXT NOT NULL,
+            ts INTEGER NOT NULL
         );
     ");
 
@@ -107,6 +130,12 @@ function initDB($db) {
         'order_type'       => "ALTER TABLE orders ADD COLUMN order_type TEXT NOT NULL DEFAULT 'pickup'",
         'table_number'     => "ALTER TABLE orders ADD COLUMN table_number TEXT NOT NULL DEFAULT ''",
         'delivery_address' => "ALTER TABLE orders ADD COLUMN delivery_address TEXT NOT NULL DEFAULT ''",
+        'latitude'         => "ALTER TABLE orders ADD COLUMN latitude REAL DEFAULT NULL",
+        'longitude'        => "ALTER TABLE orders ADD COLUMN longitude REAL DEFAULT NULL",
+        'subtotal'         => "ALTER TABLE orders ADD COLUMN subtotal REAL NOT NULL DEFAULT 0",
+        'discount_code'    => "ALTER TABLE orders ADD COLUMN discount_code TEXT NOT NULL DEFAULT ''",
+        'discount_percent' => "ALTER TABLE orders ADD COLUMN discount_percent REAL NOT NULL DEFAULT 0",
+        'discount_amount'  => "ALTER TABLE orders ADD COLUMN discount_amount REAL NOT NULL DEFAULT 0",
     ];
     foreach ($newCols as $col => $sql) {
         if (!in_array($col, $existingCols, true)) {
@@ -199,6 +228,126 @@ function getSetting(PDO $db, string $key, string $default = ''): string {
     $row->execute([$key]);
     $val = $row->fetchColumn();
     return $val !== false ? $val : $default;
+}
+
+// ══════════════════════════════════════════════════════════════
+//  دوال مشتركة بين api/orders.php و api/telegram.php
+//  (بناء رسالة الطلب في مكان واحد حتى لا تختلف الرسالة الأصلية
+//   عن الرسالة المحدَّثة بعد ضغط الأزرار)
+// ══════════════════════════════════════════════════════════════
+
+// تهريب نص Markdown الخاص بتيليغرام
+function escTg(string $text): string {
+    return str_replace(['_','*','[',']','`'], ['\\_','\\*','\\[','\\]','\\`'], $text);
+}
+
+// رابط خرائط جوجل لإحداثيات معينة
+function mapsUrl($lat, $lng): string {
+    return sprintf('https://maps.google.com/?q=%.6f,%.6f', (float)$lat, (float)$lng);
+}
+
+// حساب مبلغ الحسم (يُستخدم في الخادم فقط؛ الواجهة تعرضه للمعاينة)
+function calcDiscountAmount(float $subtotal, float $percent): float {
+    return (float)round($subtotal * $percent / 100);
+}
+
+// ── التحقق من كود الحسم ───────────────────────────────────────
+// يعيد ['ok'=>true, id, code, percent, discount] أو ['ok'=>false, message]
+function validateDiscountCode(PDO $db, string $code, float $subtotal): array {
+    $code = trim($code);
+    $invalid = ['ok' => false, 'invalid' => true, 'message' => 'كود الحسم غير صحيح'];
+    if (!preg_match('/^[A-Za-z0-9_-]{3,30}$/', $code)) return $invalid;
+
+    $st = $db->prepare("SELECT * FROM discount_codes WHERE code = ?"); // العمود NOCASE
+    $st->execute([$code]);
+    $row = $st->fetch(PDO::FETCH_ASSOC);
+    // غير موجود أو موقوف: نفس الرسالة حتى لا نكشف وجود الكود
+    if (!$row || !(int)$row['is_active']) return $invalid;
+
+    // صالح حتى نهاية يوم الانتهاء (بتوقيت دمشق)
+    if (!empty($row['expires_at'])) {
+        $today = (new DateTime('now', new DateTimeZone('Asia/Damascus')))->format('Y-m-d');
+        if ($today > $row['expires_at']) return ['ok' => false, 'message' => 'انتهت صلاحية كود الحسم'];
+    }
+    if ($row['max_uses'] !== null && (int)$row['used_count'] >= (int)$row['max_uses']) {
+        return ['ok' => false, 'message' => 'تم استنفاد عدد مرات استخدام هذا الكود'];
+    }
+    if ((float)$row['min_order'] > 0 && $subtotal < (float)$row['min_order']) {
+        return ['ok' => false, 'message' => 'الحد الأدنى للطلب لاستخدام هذا الكود هو ' . number_format((float)$row['min_order'], 0) . ' ل.س'];
+    }
+
+    $percent = (float)$row['percent'];
+    return [
+        'ok'       => true,
+        'id'       => (int)$row['id'],
+        'code'     => $row['code'],
+        'percent'  => $percent,
+        'discount' => calcDiscountAmount($subtotal, $percent),
+    ];
+}
+
+// ── حماية من تخمين الأكواد: 20 محاولة فاشلة / 10 دقائق لكل IP ─────
+function codeThrottleExceeded(PDO $db): bool {
+    $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+    $db->prepare("DELETE FROM code_attempts WHERE ts < ?")->execute([time() - 600]);
+    $st = $db->prepare("SELECT COUNT(*) FROM code_attempts WHERE ip = ?");
+    $st->execute([$ip]);
+    return (int)$st->fetchColumn() >= 20;
+}
+function recordCodeFailure(PDO $db): void {
+    $db->prepare("INSERT INTO code_attempts (ip, ts) VALUES (?, ?)")
+       ->execute([$_SERVER['REMOTE_ADDR'] ?? '', time()]);
+}
+
+// ── نص رسالة الطلب في تيليغرام ─────────────────────────────────
+// $o: صف من جدول orders — $title: عنوان الرسالة — $statusLine: سطر الحالة (للتحديثات)
+function buildOrderText(array $o, string $title, string $statusLine = ''): string {
+    $items = json_decode($o['items'] ?? '[]', true) ?: [];
+    $itemsText = implode("\n", array_map(
+        fn($i) => '  • ' . escTg((string)$i['name']) . " × {$i['qty']} — " . number_format($i['price'] * $i['qty'], 0) . ' ل.س',
+        $items
+    ));
+
+    $phoneLine = !empty($o['customer_phone']) ? "\n📞 *الهاتف:* " . escTg($o['customer_phone']) : '';
+    $notesLine = !empty($o['notes'])          ? "\n📝 *ملاحظات:* " . escTg($o['notes'])          : '';
+
+    $typeLabels = [
+        'dine_in'  => '🍽️ في المطعم — طاولة رقم ' . escTg((string)$o['table_number']),
+        'pickup'   => '🏃 استلام مباشر من المطعم',
+        'delivery' => '🛵 توصيل — ' . escTg((string)$o['delivery_address']),
+    ];
+    $typeLine = "\n📍 *نوع الطلب:* " . ($typeLabels[$o['order_type']] ?? escTg((string)$o['order_type']));
+
+    $locationLine = '';
+    if ($o['order_type'] === 'delivery' && $o['latitude'] !== null && $o['longitude'] !== null) {
+        $locationLine = "\n🗺️ *الموقع:* [فتح على الخريطة](" . mapsUrl($o['latitude'], $o['longitude']) . ')';
+    }
+
+    $codeLine = '';
+    $totalText = '💰 *الإجمالي:* ' . number_format((float)$o['total'], 0) . ' ل.س';
+    if (!empty($o['discount_code'])) {
+        $pct = rtrim(rtrim(number_format((float)$o['discount_percent'], 2, '.', ''), '0'), '.');
+        $codeLine  = "\n🏷️ *كود الحسم:* " . escTg($o['discount_code']) . " (خصم {$pct}%)";
+        $totalText = '💰 *الإجمالي بعد الحسم:* ' . number_format((float)$o['total'], 0) . ' ل.س'
+                   . ' (قبل الحسم: ' . number_format((float)$o['subtotal'], 0) . ')';
+    }
+
+    $text = $title . "\n"
+          . "─────────────────\n"
+          . $itemsText . "\n"
+          . "─────────────────\n"
+          . '👤 *الاسم:* ' . escTg($o['customer_name'])
+          . $phoneLine
+          . $typeLine
+          . $locationLine
+          . $notesLine
+          . $codeLine . "\n"
+          . $totalText;
+
+    if ($statusLine !== '') {
+        $text .= "\n─────────────────\n" . 'الحالة: ' . $statusLine;
+    }
+    return $text;
 }
 
 function uploadImage($file, $prefix = 'item') {

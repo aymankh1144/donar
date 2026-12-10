@@ -81,6 +81,11 @@ body{background:#0d0d0d;color:#D3C9B5;font-family:'Cairo',sans-serif;min-height:
 .order-customer{font-size:14px;font-weight:600;margin-bottom:4px}
 .order-phone{font-size:12px;color:rgba(200,170,100,.5)}
 .order-type-badge{font-size:12px;color:var(--gold);background:rgba(212,175,55,.1);display:inline-block;padding:3px 10px;border-radius:20px;margin-top:5px}
+.order-map-link{display:inline-block;font-size:12px;color:#64b5f6;background:rgba(100,181,246,.1);border:1px solid rgba(100,181,246,.3);padding:3px 10px;border-radius:20px;margin:5px 6px 0 0;text-decoration:none}
+.order-map-link:hover{background:rgba(100,181,246,.2)}
+.order-discount-badge{font-size:12px;color:#6ab44a;background:rgba(99,180,80,.12);display:inline-block;padding:3px 10px;border-radius:20px;margin-top:5px}
+.code-big{font-family:monospace;font-size:20px;font-weight:700;letter-spacing:2px;color:var(--gold2);direction:ltr;text-align:right}
+.badge-warn{background:rgba(255,152,0,.15);color:#ff9800}
 .order-items{background:rgba(0,0,0,.2);border-radius:8px;padding:8px 12px;margin:8px 0;font-size:13px;color:rgba(200,170,100,.7);line-height:1.8}
 .order-footer{display:flex;justify-content:space-between;align-items:center;margin-top:10px;flex-wrap:wrap;gap:6px}
 .order-total{font-weight:800;color:var(--gold);font-size:15px}
@@ -165,6 +170,7 @@ tr:hover td{background:rgba(201,168,76,.04)}
       <button class="nav-tab" onclick="showSec('cats',this)">📂 الفئات</button>
       <button class="nav-tab" onclick="showSec('items',this)">🍽️ الوجبات</button>
       <button class="nav-tab" onclick="showSec('offers',this)">🔥 العروض</button>
+      <button class="nav-tab" onclick="showSec('codes',this)">🏷️ أكواد الحسم</button>
       <button class="nav-tab" onclick="showSec('orders',this)">📋 الطلبات</button>
       <button class="nav-tab" onclick="showSec('links',this)">🔗 روابط الرئيسية</button>
       <button class="nav-tab" onclick="showSec('settings',this)">⚙️ الإعدادات</button>
@@ -219,6 +225,18 @@ tr:hover td{background:rgba(201,168,76,.04)}
       <button class="btn-add" onclick="openOfferModal()">+ إضافة عرض</button>
     </div>
     <div id="offers-cards" class="cards-grid"></div>
+  </div>
+
+  <!-- DISCOUNT CODES -->
+  <div id="sec-codes" class="section">
+    <div class="sec-header">
+      <span class="sec-title">أكواد الحسم</span>
+      <button class="btn-add" onclick="openCodeModal()">+ إضافة كود</button>
+    </div>
+    <p style="color:rgba(200,170,100,.45);font-size:13px;margin-bottom:1rem">
+      الزبون يدخل الكود عند الطلب فيُخصم من المبلغ تلقائياً. التحقق والحساب يتمان في الخادم. تُترك التواريخ والحدود فارغة لعدم التقييد.
+    </p>
+    <div id="codes-cards" class="cards-grid"></div>
   </div>
 
   <!-- SOCIAL LINKS -->
@@ -367,6 +385,22 @@ tr:hover td{background:rgba(201,168,76,.04)}
   <button class="save-btn" id="im-save" onclick="saveItem()">حفظ الوجبة</button>
 </div></div>
 
+<!-- CODE MODAL -->
+<div class="modal-ov" id="code-modal" onclick="if(event.target===this)closeMod('code-modal')">
+<div class="modal">
+  <div class="modal-hd"><span class="modal-title" id="cdm-title">إضافة كود حسم</span><button class="modal-close" onclick="closeMod('code-modal')">✕</button></div>
+  <input type="hidden" id="cdm-id">
+  <div class="grid2">
+    <div class="fg"><label>الكود * (أحرف إنجليزية وأرقام)</label><input type="text" id="cdm-code" placeholder="RAMI10" maxlength="30" style="direction:ltr;text-transform:uppercase" autocomplete="off"></div>
+    <div class="fg"><label>نسبة الحسم % *</label><input type="number" id="cdm-percent" placeholder="10" min="1" max="100" step="any"></div>
+    <div class="fg"><label>تاريخ الانتهاء (اختياري)</label><input type="date" id="cdm-expires"></div>
+    <div class="fg"><label>الحد الأقصى للاستخدام (اختياري)</label><input type="number" id="cdm-max" placeholder="بدون حد" min="1" step="1"></div>
+    <div class="fg"><label>الحد الأدنى لقيمة الطلب ل.س (اختياري)</label><input type="number" id="cdm-min" placeholder="0" min="0" step="50"></div>
+    <div class="fg"><label>الحالة</label><select id="cdm-active"><option value="1">نشط ✓</option><option value="0">موقوف</option></select></div>
+  </div>
+  <button class="save-btn" id="cdm-save" onclick="saveCode()">حفظ الكود</button>
+</div></div>
+
 <!-- OFFER MODAL -->
 <div class="modal-ov" id="offer-modal" onclick="if(event.target===this)closeMod('offer-modal')">
 <div class="modal">
@@ -448,6 +482,7 @@ function showSec(name, btn) {
   else if (name === 'cats') loadCats();
   else if (name === 'items') loadItems();
   else if (name === 'offers') loadOffers();
+  else if (name === 'codes') loadCodes();
   else if (name === 'orders') loadOrders();
   else if (name === 'links') loadLinks();
 }
@@ -756,6 +791,84 @@ async function delOffer(id, name) {
   else toast('خطأ', 'err');
 }
 
+// ── DISCOUNT CODES
+let CODES = [];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+async function loadCodes() {
+  const grid = document.getElementById('codes-cards');
+  grid.innerHTML = `<div class="orders-empty">⏳ جاري التحميل...</div>`;
+  const res = await admGet({ action: 'get_codes' });
+  CODES = res.data || [];
+  if (!CODES.length) { grid.innerHTML = `<div class="orders-empty">لا توجد أكواد حسم</div>`; return; }
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Damascus' }); // YYYY-MM-DD
+  grid.innerHTML = CODES.map(c => {
+    const expired   = c.expires_at && today > c.expires_at;
+    const exhausted = c.max_uses !== null && Number(c.used_count) >= Number(c.max_uses);
+    let badge = ['on', 'نشط'];
+    if (Number(c.is_active) !== 1) badge = ['off', 'موقوف'];
+    else if (expired)              badge = ['warn', 'منتهي'];
+    else if (exhausted)            badge = ['warn', 'مُستنفد'];
+    const uses = `${Number(c.used_count)} / ${c.max_uses === null ? '∞' : Number(c.max_uses)}`;
+    return `<div class="mgmt-card">
+      <div class="mgmt-card-head"><div>
+        <div class="code-big">${esc(c.code)}</div>
+        <div class="mgmt-card-sub">خصم <span style="color:#e74c3c">${Number(c.percent)}%</span></div>
+      </div></div>
+      <div class="mgmt-card-body">
+        الاستخدام: <span>${uses}</span><br>
+        ينتهي: <span>${c.expires_at ? esc(c.expires_at) : 'بدون تاريخ'}</span><br>
+        الحد الأدنى: <span>${Number(c.min_order) > 0 ? Number(c.min_order).toLocaleString('ar-SY') + ' ل.س' : 'بدون حد'}</span>
+      </div>
+      <div class="mgmt-card-foot">
+        <span class="badge badge-${badge[0]}">${badge[1]}</span>
+        <div class="act">
+          <button class="btn-e" onclick="editCode(${Number(c.id)})">✏️ تعديل</button>
+          <button class="btn-d" onclick="delCode(${Number(c.id)})">🗑</button>
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function openCodeModal(c = null) {
+  document.getElementById('cdm-title').textContent = c ? 'تعديل كود الحسم' : 'إضافة كود حسم';
+  document.getElementById('cdm-id').value      = c?.id ?? '';
+  document.getElementById('cdm-code').value    = c?.code ?? '';
+  document.getElementById('cdm-percent').value = c?.percent ?? '';
+  document.getElementById('cdm-expires').value = c?.expires_at ?? '';
+  document.getElementById('cdm-max').value     = c?.max_uses ?? '';
+  document.getElementById('cdm-min').value     = Number(c?.min_order) > 0 ? c.min_order : '';
+  document.getElementById('cdm-active').value  = c?.is_active ?? 1;
+  openMod('code-modal');
+}
+function editCode(id) { openCodeModal(CODES.find(c => c.id == id)); }
+
+async function saveCode() {
+  const id = document.getElementById('cdm-id').value;
+  const params = { action: id ? 'update_code' : 'add_code',
+    code:       document.getElementById('cdm-code').value.trim(),
+    percent:    document.getElementById('cdm-percent').value,
+    expires_at: document.getElementById('cdm-expires').value,
+    max_uses:   document.getElementById('cdm-max').value,
+    min_order:  document.getElementById('cdm-min').value || 0,
+    is_active:  document.getElementById('cdm-active').value };
+  if (id) params.id = id;
+  if (!params.code || !params.percent) { toast('يرجى ملء الحقول المطلوبة *', 'err'); return; }
+  const btn = document.getElementById('cdm-save'); btn.disabled = true; btn.textContent = 'جاري الحفظ...';
+  const res = await adm(params);
+  btn.disabled = false; btn.textContent = 'حفظ الكود';
+  if (res.success) { toast('تم الحفظ ✓'); closeMod('code-modal'); loadCodes(); }
+  else toast(res.message || 'خطأ', 'err');
+}
+
+async function delCode(id) {
+  const c = CODES.find(x => x.id == id);
+  if (!confirm(`حذف الكود "${c ? c.code : ''}"؟\nالطلبات السابقة التي استخدمته لا تتأثر.`)) return;
+  const res = await adm({ action: 'delete_code', id });
+  if (res.success) { toast('تم الحذف'); loadCodes(); } else toast('خطأ', 'err');
+}
+
 // ── SETTINGS
 async function saveSettings() {
   const params = { action: 'update_settings',
@@ -999,8 +1112,14 @@ async function loadOrders() {
 
   function orderTypeHtml(o) {
     const type = o.order_type || 'pickup';
-    if (type === 'dine_in')  return `<div class="order-type-badge">🍽️ في المطعم — طاولة رقم ${o.table_number || '-'}</div>`;
-    if (type === 'delivery') return `<div class="order-type-badge">🛵 توصيل — ${o.delivery_address || '-'}</div>`;
+    if (type === 'dine_in')  return `<div class="order-type-badge">🍽️ في المطعم — طاولة رقم ${esc(o.table_number) || '-'}</div>`;
+    if (type === 'delivery') {
+      const hasLoc = o.latitude !== null && o.longitude !== null;
+      const map = hasLoc
+        ? `<br><a class="order-map-link" target="_blank" rel="noopener" href="https://maps.google.com/?q=${Number(o.latitude).toFixed(6)},${Number(o.longitude).toFixed(6)}">🗺️ فتح الموقع على الخريطة</a>`
+        : '';
+      return `<div class="order-type-badge">🛵 توصيل — ${esc(o.delivery_address) || '-'}</div>${map}`;
+    }
     return `<div class="order-type-badge">🏃 استلام مباشر</div>`;
   }
 
@@ -1018,7 +1137,7 @@ async function loadOrders() {
         : date.toLocaleDateString('ar-SY');
 
     const itemsHtml = items.map(i =>
-      `<div>• ${i.name} <span style="color:var(--gold)">×${i.qty}</span> — ${Number(i.price * i.qty).toLocaleString('ar-SY')} ل.س</div>`
+      `<div>• ${esc(i.name)} <span style="color:var(--gold)">×${Number(i.qty)}</span> — ${Number(i.price * i.qty).toLocaleString('ar-SY')} ل.س</div>`
     ).join('');
 
     return `<div class="order-card">
@@ -1026,11 +1145,12 @@ async function loadOrders() {
         <span class="order-num">${o.order_num}</span>
         <span class="order-badge" style="background:${color}">${label}</span>
       </div>
-      <div class="order-customer">${o.customer_name}</div>
-      ${o.customer_phone ? `<div class="order-phone">📞 ${o.customer_phone}</div>` : ''}
+      <div class="order-customer">${esc(o.customer_name)}</div>
+      ${o.customer_phone ? `<div class="order-phone">📞 ${esc(o.customer_phone)}</div>` : ''}
       ${orderTypeHtml(o)}
       <div class="order-items">${itemsHtml}</div>
-      ${o.notes ? `<div class="order-notes">📝 ${o.notes}</div>` : ''}
+      ${o.notes ? `<div class="order-notes">📝 ${esc(o.notes)}</div>` : ''}
+      ${o.discount_code ? `<div class="order-discount-badge">🏷️ كود ${esc(o.discount_code)} — خصم ${Number(o.discount_percent)}% (قبل الحسم: ${Number(o.subtotal).toLocaleString('ar-SY')} ل.س)</div>` : ''}
       <div class="order-footer">
         <span class="order-total">${Number(o.total).toLocaleString('ar-SY')} ل.س</span>
         <span class="order-time">🕐 ${timeStr}</span>

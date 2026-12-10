@@ -174,6 +174,47 @@ switch ($action) {
         }
         echo json_encode(['success'=>true,'data'=>$rows]); break;
 
+    // ── DISCOUNT CODES
+    case 'get_codes':
+        echo json_encode(['success'=>true,'data'=>$db->query("SELECT * FROM discount_codes ORDER BY id DESC")->fetchAll()]); break;
+
+    case 'add_code':
+    case 'update_code':
+        $fail = function (string $m) { echo json_encode(['success'=>false,'message'=>$m]); exit; };
+        $code = strtoupper(trim($_POST['code'] ?? ''));
+        if (!preg_match('/^[A-Z0-9_-]{3,30}$/', $code)) $fail('الكود: من 3 إلى 30 حرفاً إنجليزياً أو رقماً (يُسمح بـ - و _)');
+        $percent = (float)($_POST['percent'] ?? 0);
+        if ($percent <= 0 || $percent > 100) $fail('نسبة الحسم يجب أن تكون بين 1 و 100');
+        $expires = trim($_POST['expires_at'] ?? '');
+        if ($expires === '') { $expires = null; }
+        else {
+            $d = DateTime::createFromFormat('Y-m-d', $expires);
+            if (!$d || $d->format('Y-m-d') !== $expires) $fail('تاريخ الانتهاء غير صالح');
+        }
+        $maxRaw  = trim($_POST['max_uses'] ?? '');
+        $maxUses = $maxRaw === '' ? null : (int)$maxRaw;
+        if ($maxUses !== null && $maxUses < 1) $fail('الحد الأقصى للاستخدام يجب أن يكون 1 أو أكثر');
+        $minOrder = max(0.0, (float)($_POST['min_order'] ?? 0));
+        $active   = (int)($_POST['is_active'] ?? 1) ? 1 : 0;
+        try {
+            if ($action === 'add_code') {
+                $db->prepare("INSERT INTO discount_codes (code,percent,expires_at,max_uses,min_order,is_active) VALUES (?,?,?,?,?,?)")
+                   ->execute([$code,$percent,$expires,$maxUses,$minOrder,$active]);
+                echo json_encode(['success'=>true,'id'=>$db->lastInsertId()]);
+            } else {
+                $db->prepare("UPDATE discount_codes SET code=?,percent=?,expires_at=?,max_uses=?,min_order=?,is_active=? WHERE id=?")
+                   ->execute([$code,$percent,$expires,$maxUses,$minOrder,$active,(int)($_POST['id'] ?? 0)]);
+                echo json_encode(['success'=>true]);
+            }
+        } catch (PDOException $e) {
+            $fail(str_contains($e->getMessage(), 'UNIQUE') ? 'هذا الكود موجود مسبقاً' : 'خطأ في قاعدة البيانات');
+        }
+        break;
+
+    case 'delete_code':
+        $db->prepare("DELETE FROM discount_codes WHERE id=?")->execute([(int)($_POST['id'] ?? 0)]);
+        echo json_encode(['success'=>true]); break;
+
     // ── TELEGRAM TEST
     case 'test_telegram':
         $token  = getSetting($db,'telegram_bot_token');
