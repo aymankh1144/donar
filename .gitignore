@@ -1,0 +1,12 @@
+# Local SQLite database and runtime files
+mr-mkh/data/*.db
+mr-mkh/data/*.db-wal
+mr-mkh/data/*.db-shm
+mr-mkh/data/*.sqlite*
+
+# Environment & OS files
+.env
+.env.*
+desktop.ini
+.DS_Store
+Thumbs.db
