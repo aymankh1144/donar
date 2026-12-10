@@ -76,7 +76,11 @@ if ($method === 'POST' && $action === 'check_code') {
         echo json_encode(['success' => false, 'message' => 'محاولات كثيرة، حاول لاحقاً']);
         exit;
     }
-    [, $subtotal] = priceItems($db, is_array($b['items'] ?? null) ? $b['items'] : []);
+    [$clean, $subtotal, $itemError] = priceItems($db, is_array($b['items'] ?? null) ? $b['items'] : []);
+    if ($itemError !== null) {
+        echo json_encode(['success' => false, 'field' => 'cart', 'message' => $itemError]);
+        exit;
+    }
     $v = validateDiscountCode($db, (string)($b['code'] ?? ''), $subtotal);
     if (!$v['ok']) {
         if (!empty($v['invalid'])) {
@@ -184,8 +188,12 @@ if (count($items) > 50) {
     exit;
 }
 
-[$cleanItems, $serverTotal] = priceItems($db, $items);
+[$cleanItems, $serverTotal, $itemError] = priceItems($db, $items);
 
+if ($itemError !== null) {
+    echo json_encode(['success' => false, 'field' => 'cart', 'message' => $itemError]);
+    exit;
+}
 if (empty($cleanItems)) {
     echo json_encode(['success' => false, 'message' => 'عناصر السلة غير صالحة']);
     exit;
@@ -296,7 +304,7 @@ echo json_encode([
 
 /**
  * Re-price cart entries strictly from active items and active offers in SQLite.
- * Supports {id, qty} and {id, qty, offer_id}.
+ * Supports {id, qty} and {id, qty, offer_id}. Returns [cleanItems, total, errorMessage].
  */
 function priceItems(PDO $db, array $items): array {
     $clean = [];
@@ -321,19 +329,20 @@ function priceItems(PDO $db, array $items): array {
         if ($offerId > 0) {
             $offerStmt->execute([$offerId]);
             $offer = $offerStmt->fetch(PDO::FETCH_ASSOC);
-            if ($offer && ($offer['item_id'] === null || (int)$offer['item_active'] === 1)) {
-                $price = (float)$offer['offer_price'];
-                $clean[] = [
-                    'id'       => $offer['item_id'] ? (int)$offer['item_id'] : null,
-                    'offer_id' => (int)$offer['id'],
-                    'name'     => $offer['title_ar'],
-                    'name_en'  => $offer['title_en'],
-                    'price'    => $price,
-                    'qty'      => $qty,
-                ];
-                $total += $price * $qty;
-                continue;
+            if (!$offer || ($offer['item_id'] !== null && (int)$offer['item_active'] !== 1)) {
+                return [[], 0.0, 'عذراً، انتهى أحد العروض في سلتك — يرجى تحديث السلة'];
             }
+            $price = (float)$offer['offer_price'];
+            $clean[] = [
+                'id'       => $offer['item_id'] ? (int)$offer['item_id'] : null,
+                'offer_id' => (int)$offer['id'],
+                'name'     => $offer['title_ar'],
+                'name_en'  => $offer['title_en'],
+                'price'    => $price,
+                'qty'      => $qty,
+            ];
+            $total += $price * $qty;
+            continue;
         }
 
         if ($itemId <= 0) {
@@ -354,7 +363,7 @@ function priceItems(PDO $db, array $items): array {
         ];
         $total += $price * $qty;
     }
-    return [$clean, $total];
+    return [$clean, $total, null];
 }
 
 function sendTelegramOrder(string $token, string $chatId, int $orderId, array $order, PDO $db): void {
@@ -375,10 +384,10 @@ function sendTelegramOrder(string $token, string $chatId, int $orderId, array $o
     $resp = telegramApiRequest($token, 'sendMessage', $payload);
     if (empty($resp['ok'])) {
         error_log('Telegram sendMessage failed for order ' . $orderId . ': ' . ($resp['description'] ?? 'unknown'));
-        // Fallback to plain text without HTML parse_mode so kitchen never misses an order
+        // Fallback to plain text while preserving URLs (e.g. Google Maps link)
         $fallbackPayload = [
             'chat_id'      => $chatId,
-            'text'         => html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+            'text'         => telegramPlainTextFallback($text),
             'reply_markup' => json_encode($keyboard),
         ];
         $resp = telegramApiRequest($token, 'sendMessage', $fallbackPayload);

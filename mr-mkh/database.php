@@ -3,6 +3,11 @@
  * Database connection, schema initialization, migrations, and shared settings helpers.
  */
 
+date_default_timezone_set('Asia/Damascus');
+
+if (!defined('DONAR_SCHEMA_VERSION')) {
+    define('DONAR_SCHEMA_VERSION', 2);
+}
 if (!defined('DB_PATH')) {
     $envDb = getenv('DONAR_DB_PATH');
     define('DB_PATH', ($envDb !== false && $envDb !== '') ? $envDb : (__DIR__ . '/data/database.db'));
@@ -32,10 +37,29 @@ function getDB(): PDO {
         $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         $db->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
         $db->exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
-        initDB($db);
+        ensureSchema($db);
         $lastPath = DB_PATH;
     }
     return $db;
+}
+
+function ensureSchema(PDO $db): void {
+    $ver = (int)$db->query('PRAGMA user_version')->fetchColumn();
+    if ($ver >= DONAR_SCHEMA_VERSION) {
+        return;
+    }
+    $db->exec('BEGIN IMMEDIATE');
+    try {
+        $ver = (int)$db->query('PRAGMA user_version')->fetchColumn();
+        if ($ver < DONAR_SCHEMA_VERSION) {
+            initDB($db);
+            $db->exec('PRAGMA user_version = ' . DONAR_SCHEMA_VERSION);
+        }
+        $db->exec('COMMIT');
+    } catch (Throwable $e) {
+        try { $db->exec('ROLLBACK'); } catch (Throwable $ignored) {}
+        throw $e;
+    }
 }
 
 function pruneOldOrders(PDO $db): void {
@@ -141,17 +165,14 @@ function initDB(PDO $db): void {
             created_at  DATETIME DEFAULT CURRENT_TIMESTAMP
         );
 
-        CREATE TABLE IF NOT EXISTS code_attempts (
-            ip TEXT NOT NULL,
-            ts INTEGER NOT NULL
-        );
-
         CREATE TABLE IF NOT EXISTS rate_limits (
             scope TEXT NOT NULL,
             ip TEXT NOT NULL,
             ts INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_rate_limits_lookup ON rate_limits (scope, ip, ts);
+
+        DROP TABLE IF EXISTS code_attempts;
     ");
 
     $existingCols = array_column($db->query("PRAGMA table_info(orders)")->fetchAll(), 'name');
@@ -191,7 +212,6 @@ function initDB(PDO $db): void {
         $stmt->execute($d);
     }
 
-    // Optional env-driven initial admin setup (never hardcode default credentials in code)
     if (!hasAdminCredentials($db)) {
         $envUser = trim((string)(getenv('DONAR_ADMIN_USER') ?: ''));
         $envPass = (string)(getenv('DONAR_ADMIN_PASS') ?: '');

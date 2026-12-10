@@ -149,7 +149,7 @@ function editMessage(string $token, string $chatId, int $msgId, string $text, ar
         telegramApiRequest($token, 'editMessageText', [
             'chat_id'      => $chatId,
             'message_id'   => $msgId,
-            'text'         => html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+            'text'         => telegramPlainTextFallback($text),
             'reply_markup' => json_encode($keyboard),
         ]);
     }

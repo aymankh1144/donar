@@ -4,6 +4,28 @@
  * Never falls back to raw file copying when decoding/sanitizing fails.
  */
 
+function fixJpegExifOrientation($src, string $tmpPath) {
+    if (!$src || !function_exists('exif_read_data')) {
+        return $src;
+    }
+    $exif = @exif_read_data($tmpPath);
+    $orientation = is_array($exif) ? (int)($exif['Orientation'] ?? 1) : 1;
+    $angle = match ($orientation) {
+        3 => 180,
+        6 => -90,
+        8 => 90,
+        default => 0,
+    };
+    if ($angle !== 0 && function_exists('imagerotate')) {
+        $rotated = @imagerotate($src, $angle, 0);
+        if ($rotated) {
+            imagedestroy($src);
+            return $rotated;
+        }
+    }
+    return $src;
+}
+
 function uploadImage(array $file, string $prefix = 'item'): array {
     if (empty($file['tmp_name']) || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
         return ['success' => false, 'message' => 'فشل رفع الملف'];
@@ -38,7 +60,7 @@ function uploadImage(array $file, string $prefix = 'item'): array {
     } elseif ($realMime === 'image/webp' && function_exists('imagecreatefromwebp')) {
         $src = @imagecreatefromwebp($file['tmp_name']);
     } elseif (function_exists('imagecreatefromjpeg')) {
-        $src = @imagecreatefromjpeg($file['tmp_name']);
+        $src = fixJpegExifOrientation(@imagecreatefromjpeg($file['tmp_name']), $file['tmp_name']);
     } else {
         $src = false;
     }
@@ -108,7 +130,7 @@ function uploadIcon(array $file): array {
     } elseif ($realMime === 'image/webp' && function_exists('imagecreatefromwebp')) {
         $src = @imagecreatefromwebp($file['tmp_name']);
     } elseif (function_exists('imagecreatefromjpeg')) {
-        $src = @imagecreatefromjpeg($file['tmp_name']);
+        $src = fixJpegExifOrientation(@imagecreatefromjpeg($file['tmp_name']), $file['tmp_name']);
     } else {
         $src = false;
     }

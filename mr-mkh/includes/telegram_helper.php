@@ -69,6 +69,14 @@ function buildOrderText(array $o, string $titleHtml, string $statusLine = ''): s
 }
 
 /**
+ * Convert HTML Telegram text to plain text while preserving anchor URLs (e.g. map coordinates).
+ */
+function telegramPlainTextFallback(string $htmlText): string {
+    $withLinks = preg_replace('/<a\s+href="([^"]+)"[^>]*>([^<]+)<\/a>/i', '$2: $1', $htmlText) ?? $htmlText;
+    return html_entity_decode(strip_tags($withLinks), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+}
+
+/**
  * Call Telegram Bot API and return decoded JSON array.
  */
 function telegramApiRequest(string $token, string $method, array $payload = [], int $timeout = 8): array {

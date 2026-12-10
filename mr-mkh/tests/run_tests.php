@@ -44,6 +44,12 @@ function assertSame($expected, $actual, string $label): void {
 
 $db = getDB();
 
+// 0. Schema versioning, timezone consistency, and legacy table cleanup
+assertSame('Asia/Damascus', date_default_timezone_get(), 'PHP timezone defaults to Asia/Damascus');
+assertSame(2, (int)$db->query('PRAGMA user_version')->fetchColumn(), 'PRAGMA user_version is set to 2');
+$hasCodeAttempts = $db->query("SELECT name FROM sqlite_master WHERE type='table' AND name='code_attempts'")->fetchColumn();
+assertSame(false, $hasCodeAttempts, 'unused code_attempts table is dropped');
+
 // 1. Fresh DB has no hardcoded admin credentials
 assertSame(false, hasAdminCredentials($db), 'fresh DB must not contain hardcoded admin credentials');
 
@@ -117,6 +123,9 @@ $tgText = buildOrderText($orderSample, '🟢 <b>طلب جديد</b>');
 assertTrue(strpos($tgText, '&lt;script&gt;') !== false, 'buildOrderText escapes HTML tags in customer name');
 assertTrue(strpos($tgText, '&lt;b&gt;الجميلية&lt;/b&gt;') !== false, 'buildOrderText escapes HTML tags in address');
 assertTrue(strpos($tgText, 'maps.google.com/?q=36.202100,37.134300') !== false, 'buildOrderText includes Google Maps link');
+$plainFallback = telegramPlainTextFallback($tgText);
+assertTrue(strpos($plainFallback, 'https://maps.google.com/?q=36.202100,37.134300') !== false, 'telegramPlainTextFallback preserves Google Maps URL');
+assertTrue(strpos($plainFallback, '<b>طلب جديد</b>') === false, 'telegramPlainTextFallback strips formatting HTML tags');
 
 // Cleanup temp directory
 array_map('unlink', glob($tmpDir . '/uploads/*') ?: []);

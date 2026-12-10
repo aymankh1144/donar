@@ -10,25 +10,55 @@ if (PHP_SAPI !== 'cli') {
 }
 
 $rootDir = realpath(__DIR__ . '/../../');
-$router  = '/home/mkh/.gemini/antigravity/brain/9adf9fcb-dc80-446f-b5de-1cdbf7e35b0e/scratch/router.php';
+$router  = __DIR__ . '/router.php';
 $tmpDir  = sys_get_temp_dir() . '/donar_http_' . bin2hex(random_bytes(4));
 mkdir($tmpDir, 0755, true);
 $tmpDb     = $tmpDir . '/test.db';
 $cookieJar = $tmpDir . '/cookies.txt';
-$port      = 18089;
-$base      = "http://127.0.0.1:{$port}";
+
+// Dynamically find an available ephemeral port
+$sock = @stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+if (!$sock) {
+    fwrite(STDERR, "Failed to bind ephemeral port: {$errstr}\n");
+    exit(1);
+}
+$addr = stream_socket_get_name($sock, false);
+fclose($sock);
+$port = (int)substr((string)$addr, strrpos((string)$addr, ':') + 1);
+$base = "http://127.0.0.1:{$port}";
 
 $env = array_merge($_ENV, [
     'DONAR_DB_PATH' => $tmpDb,
     'PATH'          => getenv('PATH') ?: '/usr/local/bin:/usr/bin:/bin',
 ]);
 
-$cmd = sprintf('php -S 127.0.0.1:%d -t %s %s', $port, escapeshellarg($rootDir), escapeshellarg($router));
+$cmd  = sprintf('php -S 127.0.0.1:%d -t %s %s', $port, escapeshellarg($rootDir), escapeshellarg($router));
 $proc = proc_open($cmd, [
     0 => ['pipe', 'r'],
     1 => ['file', $tmpDir . '/server.out', 'a'],
     2 => ['file', $tmpDir . '/server.err', 'a'],
 ], $pipes, $rootDir, $env);
+
+$cleanup = function () use (&$proc, $tmpDir): void {
+    if (is_resource($proc)) {
+        $status = proc_get_status($proc);
+        if (!empty($status['running'])) {
+            proc_terminate($proc);
+            usleep(100000);
+            $status = proc_get_status($proc);
+            if (!empty($status['running']) && function_exists('posix_kill') && !empty($status['pid'])) {
+                @posix_kill((int)$status['pid'], 9);
+            }
+        }
+        @proc_close($proc);
+        $proc = null;
+    }
+    foreach (glob($tmpDir . '/*') ?: [] as $f) {
+        @unlink($f);
+    }
+    @rmdir($tmpDir);
+};
+register_shutdown_function($cleanup);
 
 if (!is_resource($proc)) {
     fwrite(STDERR, "Failed to start test HTTP server\n");
@@ -40,8 +70,8 @@ for ($i = 0; $i < 30; $i++) {
     usleep(100000);
     $ch = curl_init("{$base}/mr-mkh/api/menu.php?action=settings");
     curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 1]);
-    $out = curl_exec($ch);
-    $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_exec($ch);
+    $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
     if ($code === 200) {
         $ready = true;
@@ -81,8 +111,6 @@ function httpReq(string $url, string $method = 'GET', $body = null, array $heade
 
 if (!$ready) {
     fwrite(STDERR, "Test server did not become ready\n");
-    proc_terminate($proc);
-    proc_close($proc);
     exit(1);
 }
 
@@ -158,17 +186,26 @@ ok(($noLocRes['field'] ?? '') === 'location', 'delivery order without coordinate
     'longitude'        => 37.1343,
     'discount_code'    => 'SAVE10',
     'items'            => [['id' => 4, 'offer_id' => 1, 'qty' => 2]],
-    'total'            => 1, // ignored client total
+    'total'            => 1,
 ]), ['Content-Type: application/json']);
 ok(!empty($placeRes['success']), 'delivery order with offer_id and discount code succeeds');
-// Offer #1 offer_price is 7500 * 2 = 15000, minus 10% = 13500
 ok((float)($placeRes['total'] ?? 0) === 13500.0, 'server prices offer_price (7500*2) with 10% discount => 13500');
+
+// Deactivating an offer in cart must fail explicitly instead of silently charging full item price
+$pdo = new PDO('sqlite:' . $tmpDb);
+$pdo->exec("UPDATE offers SET is_active = 0 WHERE id = 1");
+[, , $expiredOfferRes] = httpReq("{$base}/mr-mkh/api/orders.php", 'POST', json_encode([
+    'customer_name'  => 'أحمد',
+    'customer_phone' => '+963991234567',
+    'order_type'     => 'pickup',
+    'items'          => [['id' => 4, 'offer_id' => 1, 'qty' => 1]],
+]), ['Content-Type: application/json']);
+ok(empty($expiredOfferRes['success']) && ($expiredOfferRes['field'] ?? '') === 'cart', 'inactive offer is rejected with explicit cart error instead of silent fallback');
 
 // 7. Telegram webhook fails closed without secret & enforces state transitions
 [$tgBadCode] = httpReq("{$base}/mr-mkh/api/telegram.php", 'POST', json_encode(['callback_query' => ['id' => '1', 'data' => 'accept_1']]), ['Content-Type: application/json']);
 ok($tgBadCode === 403, 'telegram webhook rejects missing secret with 403');
 
-$pdo = new PDO('sqlite:' . $tmpDb);
 $secret = $pdo->query("SELECT value FROM settings WHERE key='telegram_webhook_secret'")->fetchColumn();
 [$tgAcceptCode] = httpReq("{$base}/mr-mkh/api/telegram.php", 'POST', json_encode([
     'callback_query' => ['id' => 'cb1', 'data' => 'accept_1', 'message' => ['message_id' => 10, 'chat' => ['id' => '']]],
@@ -177,17 +214,11 @@ ok($tgAcceptCode === 200, 'telegram webhook accepts valid secret');
 $statusAfterAccept = $pdo->query("SELECT status FROM orders WHERE id = 1")->fetchColumn();
 ok($statusAfterAccept === 'accepted', 'telegram callback transitions pending -> accepted');
 
-// Rejecting an already accepted order must be blocked
 httpReq("{$base}/mr-mkh/api/telegram.php", 'POST', json_encode([
     'callback_query' => ['id' => 'cb2', 'data' => 'reject_1', 'message' => ['message_id' => 10, 'chat' => ['id' => '']]],
 ]), ['Content-Type: application/json', "X-Telegram-Bot-Api-Secret-Token: {$secret}"]);
 $statusAfterReject = $pdo->query("SELECT status FROM orders WHERE id = 1")->fetchColumn();
 ok($statusAfterReject === 'accepted', 'telegram webhook blocks invalid transition accepted -> rejected');
-
-proc_terminate($proc);
-proc_close($proc);
-foreach (glob($tmpDir . '/*') ?: [] as $f) @unlink($f);
-@rmdir($tmpDir);
 
 echo "HTTP integration tests: {$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);
