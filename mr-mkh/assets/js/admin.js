@@ -62,6 +62,14 @@ async function admGet(params) {
   return r.json();
 }
 
+// بعد الحفظ/الحذف: نحدّث القائمة دون مسحها (بدون "جاري التحميل") ونُبقي موضع التمرير،
+// ليعدّل المستخدم عدة وجبات متتالية دون أن تقفز الصفحة إلى الأعلى.
+async function refreshKeepScroll(loader) {
+  const y = window.scrollY;
+  await loader(true);
+  window.scrollTo(0, y);
+}
+
 // ── TOAST & MODAL ────────────────────────────────────────────
 function toast(msg, type = '') {
   const t = document.getElementById('toast');
@@ -109,9 +117,9 @@ async function loadStats() {
 }
 
 // ── CATEGORIES ───────────────────────────────────────────────
-async function loadCats() {
+async function loadCats(silent = false) {
   const grid = document.getElementById('cats-cards');
-  grid.innerHTML = `<div class="orders-empty">⏳ جاري التحميل...</div>`;
+  if (!silent) grid.innerHTML = `<div class="orders-empty">⏳ جاري التحميل...</div>`;
   const res = await admGet({ action: 'get_categories' });
   STATE.cats = res.data || [];
   if (!STATE.cats.length) { grid.innerHTML = `<div class="orders-empty">لا توجد فئات</div>`; return; }
@@ -164,7 +172,7 @@ async function saveCat() {
   if (!params.name_ar || !params.name_en) { toast('يرجى إدخال الاسم', 'err'); return; }
   const btn = document.getElementById('cm-save'); btn.disabled = true;
   const res = await adm(params); btn.disabled = false;
-  if (res.success) { toast('تم الحفظ ✓'); closeMod('cat-modal'); loadCats(); loadStats(); }
+  if (res.success) { toast('تم الحفظ ✓'); closeMod('cat-modal'); refreshKeepScroll(loadCats); loadStats(); }
   else toast(res.message || 'خطأ', 'err');
 }
 
@@ -172,15 +180,15 @@ async function delCat(id) {
   const c = STATE.cats.find(x => x.id == id);
   if (!confirm(`حذف فئة "${c ? c.name_ar : ''}"؟\nسيتم حذف جميع الوجبات داخلها.`)) return;
   const res = await adm({ action: 'delete_category', id });
-  if (res.success) { toast('تم الحذف'); loadCats(); loadStats(); }
+  if (res.success) { toast('تم الحذف'); refreshKeepScroll(loadCats); loadStats(); }
   else toast(res.message || 'خطأ', 'err');
 }
 
 // ── ITEMS ────────────────────────────────────────────────────
-async function loadItems() {
+async function loadItems(silent = false) {
   const grid = document.getElementById('items-cards');
   const filter = document.getElementById('item-filter');
-  grid.innerHTML = `<div class="orders-empty">⏳ جاري التحميل...</div>`;
+  if (!silent) grid.innerHTML = `<div class="orders-empty">⏳ جاري التحميل...</div>`;
   if (STATE.cats.length === 0) { const cr = await admGet({ action: 'get_categories' }); STATE.cats = cr.data || []; }
   const cur = filter.value;
   filter.innerHTML = `<option value="">كل الفئات</option>` + STATE.cats.map(c => `<option value="${Number(c.id)}" ${cur == c.id ? 'selected' : ''}>${esc(c.name_ar)}</option>`).join('');
@@ -266,21 +274,21 @@ async function saveItem() {
   const btn = document.getElementById('im-save'); btn.disabled = true; btn.textContent = 'جاري الرفع...';
   const res = await adm(params, imgFile ? { image: imgFile } : null);
   btn.disabled = false; btn.textContent = 'حفظ الوجبة';
-  if (res.success) { toast('تم الحفظ ✓'); closeMod('item-modal'); loadItems(); loadStats(); }
+  if (res.success) { toast('تم الحفظ ✓'); closeMod('item-modal'); refreshKeepScroll(loadItems); loadStats(); }
   else toast(res.message || 'خطأ', 'err');
 }
 async function delItem(id) {
   const it = STATE.items.find(x => x.id == id);
   if (!confirm(`حذف "${it ? it.name_ar : ''}"؟`)) return;
   const res = await adm({ action: 'delete_item', id });
-  if (res.success) { toast('تم الحذف'); loadItems(); loadStats(); }
+  if (res.success) { toast('تم الحذف'); refreshKeepScroll(loadItems); loadStats(); }
   else toast(res.message || 'خطأ', 'err');
 }
 
 // ── OFFERS ───────────────────────────────────────────────────
-async function loadOffers() {
+async function loadOffers(silent = false) {
   const grid = document.getElementById('offers-cards');
-  grid.innerHTML = `<div class="orders-empty">⏳ جاري التحميل...</div>`;
+  if (!silent) grid.innerHTML = `<div class="orders-empty">⏳ جاري التحميل...</div>`;
   const res = await admGet({ action: 'get_offers' });
   STATE.offers = res.data || [];
   if (!STATE.offers.length) { grid.innerHTML = `<div class="orders-empty">لا توجد عروض</div>`; return; }
@@ -371,21 +379,21 @@ async function saveOffer() {
   const btn = document.getElementById('om-save'); btn.disabled = true; btn.textContent = 'جاري الحفظ...';
   const res = await adm(params, imgFile ? { image: imgFile } : null);
   btn.disabled = false; btn.textContent = 'حفظ العرض';
-  if (res.success) { toast('تم الحفظ ✓'); closeMod('offer-modal'); loadOffers(); loadStats(); }
+  if (res.success) { toast('تم الحفظ ✓'); closeMod('offer-modal'); refreshKeepScroll(loadOffers); loadStats(); }
   else toast(res.message || 'خطأ', 'err');
 }
 async function delOffer(id) {
   const o = STATE.offers.find(x => x.id == id);
   if (!confirm(`حذف عرض "${o ? o.title_ar : ''}"؟`)) return;
   const res = await adm({ action: 'delete_offer', id });
-  if (res.success) { toast('تم الحذف'); loadOffers(); loadStats(); }
+  if (res.success) { toast('تم الحذف'); refreshKeepScroll(loadOffers); loadStats(); }
   else toast(res.message || 'خطأ', 'err');
 }
 
 // ── DISCOUNT CODES ───────────────────────────────────────────
-async function loadCodes() {
+async function loadCodes(silent = false) {
   const grid = document.getElementById('codes-cards');
-  grid.innerHTML = `<div class="orders-empty">⏳ جاري التحميل...</div>`;
+  if (!silent) grid.innerHTML = `<div class="orders-empty">⏳ جاري التحميل...</div>`;
   const res = await admGet({ action: 'get_codes' });
   STATE.codes = res.data || [];
   if (!STATE.codes.length) { grid.innerHTML = `<div class="orders-empty">لا توجد أكواد حسم</div>`; return; }
@@ -448,14 +456,14 @@ async function saveCode() {
   const btn = document.getElementById('cdm-save'); btn.disabled = true; btn.textContent = 'جاري الحفظ...';
   const res = await adm(params);
   btn.disabled = false; btn.textContent = 'حفظ الكود';
-  if (res.success) { toast('تم الحفظ ✓'); closeMod('code-modal'); loadCodes(); }
+  if (res.success) { toast('تم الحفظ ✓'); closeMod('code-modal'); refreshKeepScroll(loadCodes); }
   else toast(res.message || 'خطأ', 'err');
 }
 async function delCode(id) {
   const c = STATE.codes.find(x => x.id == id);
   if (!confirm(`حذف الكود "${c ? c.code : ''}"؟\nالطلبات السابقة التي استخدمته لا تتأثر.`)) return;
   const res = await adm({ action: 'delete_code', id });
-  if (res.success) { toast('تم الحذف'); loadCodes(); } else toast(res.message || 'خطأ', 'err');
+  if (res.success) { toast('تم الحذف'); refreshKeepScroll(loadCodes); } else toast(res.message || 'خطأ', 'err');
 }
 
 // ── SETTINGS ─────────────────────────────────────────────────
@@ -497,9 +505,9 @@ function sanitizeColorHex(c) {
   return /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(String(c || '').trim()) ? c.trim() : '#ffffff';
 }
 
-async function loadLinks() {
+async function loadLinks(silent = false) {
   const grid = document.getElementById('links-cards');
-  grid.innerHTML = `<div class="orders-empty">⏳ جاري التحميل...</div>`;
+  if (!silent) grid.innerHTML = `<div class="orders-empty">⏳ جاري التحميل...</div>`;
   const res = await admGet({ action: 'get_social_links' });
   STATE.links = res.data || [];
   if (!STATE.links.length) {
@@ -609,7 +617,7 @@ async function saveLink() {
   const btn = document.getElementById('lm-save'); btn.disabled = true; btn.textContent = 'جاري الحفظ...';
   const res = await adm(params, (iconType === 'upload' && iconFile) ? { icon_file: iconFile } : null);
   btn.disabled = false; btn.textContent = 'حفظ الرابط';
-  if (res.success) { toast('تم الحفظ ✓'); closeMod('link-modal'); loadLinks(); }
+  if (res.success) { toast('تم الحفظ ✓'); closeMod('link-modal'); refreshKeepScroll(loadLinks); }
   else toast(res.message || 'خطأ', 'err');
 }
 
@@ -617,7 +625,7 @@ async function delLink(id) {
   const l = STATE.links.find(x => x.id == id);
   if (!confirm(`حذف الرابط "${l ? l.label : ''}"؟`)) return;
   const res = await adm({ action: 'delete_social_link', id });
-  if (res.success) { toast('تم الحذف'); loadLinks(); }
+  if (res.success) { toast('تم الحذف'); refreshKeepScroll(loadLinks); }
   else toast(res.message || 'خطأ', 'err');
 }
 
